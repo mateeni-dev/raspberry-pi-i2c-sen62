@@ -123,6 +123,7 @@ int main(void) {
         t = localtime(&now);
         strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", t);
 
+        // Print to console for real-time monitoring
         printf("[%s] ", time_buf);
         printf("pm1p0: %.2f ", mass_concentration_pm1p0);
         printf("pm2p5: %.2f ", mass_concentration_pm2p5);
@@ -131,7 +132,7 @@ int main(void) {
         printf("humidity: %.2f ", humidity);
         printf("temperature: %.2f\n", temperature);
 
-        // Write to CSV and flush immediately so no data is lost
+        // Write to CSV file
         fprintf(csv_file, "%s,", time_buf);
         fprintf(csv_file, "%.2f,", mass_concentration_pm1p0);
         fprintf(csv_file, "%.2f,", mass_concentration_pm2p5);
@@ -139,7 +140,9 @@ int main(void) {
         fprintf(csv_file, "%.2f,", mass_concentration_pm10p0);
         fprintf(csv_file, "%.2f,", humidity);
         fprintf(csv_file, "%.2f\n", temperature);
-        fflush(csv_file);
+        // warn: flush in chunks to reduce SD card wear
+        // glibc flushes in 4kb chunks by default, good enough for now
+        // fflush(csv_file);
     }
     
     printf("18-hour limit reached. Stopping sensor and shutting down Pi...\n");
