@@ -35,13 +35,22 @@
  * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
+
+/**
+ * Changes after fork:
+ * Updated SEN62 Logger with CSV Timestamps & Clean 18-Hour Shutdown
+ */
+
 #include "sen62_i2c.h"
 #include "sensirion_common.h"
 #include "sensirion_i2c_hal.h"
 #include <inttypes.h>  // PRIx64
 #include <stdio.h>     // printf
+#include <stdlib.h> // system
+#include <time.h>   // time, localtime, strftime
 
 #define sensirion_hal_sleep_us sensirion_i2c_hal_sleep_usec
+#define RUN_DURATION_SECONDS 64800 // 18 hours = 64,800 seconds
 
 int main(void) {
     int16_t error = NO_ERROR;
@@ -68,15 +77,37 @@ int main(void) {
         return error;
     }
     sensirion_hal_sleep_us(1100000);
+
+    // Create a unique CSV filename using the startup date and time
+    time_t now = time(NULL);
+    struct tm *t = localtime(&now);
+    char filename[64];
+    strftime(filename, sizeof(filename), "sen62_log_%Y%m%d_%H%M%S.csv", t);
+
+    FILE *csv_file = fopen(filename, "w");
+    if (csv_file == NULL) {
+        printf("Error opening CSV file for writing!\n");
+        return -1;
+    }
+
+    printf("Logging started to %s for %d seconds...\n", filename, RUN_DURATION_SECONDS);
+    // Write CSV header for easy graphing in Excel, Python, or Google Sheets
+    fprintf(csv_file, "timestamp,pm1p0,pm2p5,pm4p0,pm10p0,humidity,temperature\n");
+    fflush(csv_file);
+
     float mass_concentration_pm1p0 = 0.0;
     float mass_concentration_pm2p5 = 0.0;
     float mass_concentration_pm4p0 = 0.0;
     float mass_concentration_pm10p0 = 0.0;
     float humidity = 0.0;
     float temperature = 0.0;
-    uint16_t repetition = 0;
+    // warn: use uint32_t (uint16_t maxes out at 65,535)
+    // uint16_t repetition = 0;
 
-    for (repetition = 0; repetition < 100; repetition++) {
+    uint32_t repetition = 0;
+    char time_buf[32];
+
+    for (repetition = 0; repetition < RUN_DURATION_SECONDS; repetition++) {
         sensirion_hal_sleep_us(1000000);
         error = sen62_read_measured_values(
             &mass_concentration_pm1p0, &mass_concentration_pm2p5,
@@ -86,17 +117,44 @@ int main(void) {
             printf("error executing read_measured_values(): %i\n", error);
             continue;
         }
-        printf("mass_concentration_pm1p0: %.2f ", mass_concentration_pm1p0);
-        printf("mass_concentration_pm2p5: %.2f ", mass_concentration_pm2p5);
-        printf("mass_concentration_pm4p0: %.2f ", mass_concentration_pm4p0);
-        printf("mass_concentration_pm10p0: %.2f ", mass_concentration_pm10p0);
+        
+        // Capture current ISO timestamp
+        now = time(NULL);
+        t = localtime(&now);
+        strftime(time_buf, sizeof(time_buf), "%Y-%m-%d %H:%M:%S", t);
+
+        printf("[%s] ", time_buf);
+        printf("pm1p0: %.2f ", mass_concentration_pm1p0);
+        printf("pm2p5: %.2f ", mass_concentration_pm2p5);
+        printf("pm4p0: %.2f ", mass_concentration_pm4p0);
+        printf("pm10p0: %.2f ", mass_concentration_pm10p0);
         printf("humidity: %.2f ", humidity);
         printf("temperature: %.2f\n", temperature);
-    }
 
+        // Write to CSV and flush immediately so no data is lost
+        fprintf(csv_file, "%s,", time_buf);
+        fprintf(csv_file, "%.2f,", mass_concentration_pm1p0);
+        fprintf(csv_file, "%.2f,", mass_concentration_pm2p5);
+        fprintf(csv_file, "%.2f,", mass_concentration_pm4p0);
+        fprintf(csv_file, "%.2f,", mass_concentration_pm10p0);
+        fprintf(csv_file, "%.2f,", humidity);
+        fprintf(csv_file, "%.2f\n", temperature);
+        fflush(csv_file);
+    }
+    
+    printf("18-hour limit reached. Stopping sensor and shutting down Pi...\n");
+    // Close the CSV file
+    fclose(csv_file);
+
+    // Cleanly stop the sensor
     error = sen62_stop_measurement();
     if (error != NO_ERROR) {
+        printf("error executing stop_measurement(): %i\n", error);
         return error;
     }
+
+    // Flush filesystem buffers and trigger clean OS shutdown
+    system("sync");
+    system("sudo shutdown -h now");
     return NO_ERROR;
 }
